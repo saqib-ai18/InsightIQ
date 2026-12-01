@@ -24,7 +24,7 @@ services:
       - key: ACCESS_TOKEN_EXPIRE_MINUTES
         value: 30
       - key: CORS_ORIGINS
-        value: https://insightiq.pages.dev,https://*.insightiq.pages.dev
+        sync: false
       - key: DATABASE_URL
         sync: false
       - key: DUCKDB_PATH
@@ -42,7 +42,7 @@ services:
       - key: LLM_BASE_URL
         value: https://integrate.api.nvidia.com/v1
       - key: LLM_MODEL
-        value: meta/llama-3.1-70b-instruct
+        sync: false
       - key: LLM_TEMPERATURE
         value: 0.1
       - key: LLM_MAX_TOKENS
@@ -78,4 +78,4 @@ services:
       - key: MAX_CONCURRENT_ANALYTICS
         value: 3
     healthCheckPath: /health
-    autoDeploy: true
+    autoDeploy: false

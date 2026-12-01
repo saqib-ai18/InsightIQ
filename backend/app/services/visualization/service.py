@@ -23,7 +23,7 @@ class VisualizationService:
         suggestions = []
         numeric_cols = df.select_dtypes(include=["number"]).columns.tolist()
         categorical_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
-        date_cols = df.select_dtypes(include=["datetime", "date"]).columns.tolist()
+        date_cols = df.select_dtypes(include=["datetime64", "datetime64[ns]"]).columns.tolist()
 
         if len(categorical_cols) >= 1 and len(numeric_cols) >= 1:
             suggestions.append({
@@ -32,6 +32,7 @@ class VisualizationService:
                 "x_column": categorical_cols[0],
                 "y_columns": [numeric_cols[0]],
                 "reason": "Compare numeric values across categories",
+                "columns_used": [categorical_cols[0], numeric_cols[0]],
             })
 
         if len(categorical_cols) >= 1:
@@ -41,6 +42,7 @@ class VisualizationService:
                 "x_column": categorical_cols[0],
                 "y_columns": [],
                 "reason": "Show category proportions",
+                "columns_used": [categorical_cols[0]],
             })
 
         if len(date_cols) >= 1 and len(numeric_cols) >= 1:
@@ -50,6 +52,7 @@ class VisualizationService:
                 "x_column": date_cols[0],
                 "y_columns": [numeric_cols[0]],
                 "reason": "Show trends over time",
+                "columns_used": [date_cols[0], numeric_cols[0]],
             })
 
         if len(numeric_cols) >= 2:
@@ -59,6 +62,7 @@ class VisualizationService:
                 "x_column": numeric_cols[0],
                 "y_columns": [numeric_cols[1]],
                 "reason": "Show relationship between two numeric variables",
+                "columns_used": [numeric_cols[0], numeric_cols[1]],
             })
 
         if len(numeric_cols) >= 1:
@@ -68,6 +72,7 @@ class VisualizationService:
                 "x_column": numeric_cols[0],
                 "y_columns": [],
                 "reason": "Show distribution of a numeric variable",
+                "columns_used": [numeric_cols[0]],
             })
 
         if len(numeric_cols) >= 2:
@@ -77,6 +82,7 @@ class VisualizationService:
                 "x_column": categorical_cols[0] if categorical_cols else numeric_cols[1],
                 "y_columns": [numeric_cols[0]],
                 "reason": "Show distribution and outliers",
+                "columns_used": [categorical_cols[0] if categorical_cols else numeric_cols[1], numeric_cols[0]],
             })
 
         if len(numeric_cols) >= 3:

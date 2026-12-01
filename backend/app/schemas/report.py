@@ -2,7 +2,6 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 from datetime import datetime
 from enum import Enum
-from uuid import UUID, uuid4
 
 
 class ReportFormat(str, Enum):

@@ -3,11 +3,10 @@ import pandas as pd
 from pathlib import Path
 from typing import Optional, Tuple, List
 import structlog
-import json
 import io
 
 from app.core.config import get_settings
-from app.core.database import get_db_session, init_db
+from app.core.database import get_db_session
 from app.models.database import DatasetModel
 from app.schemas.dataset import (
     DatasetMetadata, ColumnInfo, ColumnType, FileType, DatasetStatus, DataPreview
@@ -22,7 +21,6 @@ class IngestionService:
         self.settings = get_settings()
         self.upload_dir = Path(self.settings.UPLOAD_DIR)
         self.upload_dir.mkdir(parents=True, exist_ok=True)
-        init_db()
 
     def validate_file(self, filename: str, file_size: int) -> Tuple[bool, str]:
         ext = filename.lower().split('.')[-1]
@@ -126,6 +124,7 @@ class IngestionService:
         sheet_name: Optional[str] = None,
         encoding: Optional[str] = None,
         delimiter: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> DatasetMetadata:
         from datetime import datetime
 
@@ -158,6 +157,7 @@ class IngestionService:
             sheet_name=sheet_name,
             encoding=encoding,
             delimiter=delimiter,
+            user_id=user_id,
         )
 
     def save_upload(self, file_content: bytes, filename: str) -> str:
@@ -238,6 +238,15 @@ class IngestionService:
             logger.error("file_read_from_buffer_failed", error=str(e))
             raise
 
+    def verify_dataset_ownership(self, dataset_id: str, user_id: str) -> bool:
+        """Verify that a dataset belongs to the given user."""
+        with get_db_session() as db:
+            ds = db.query(DatasetModel).filter(
+                DatasetModel.id == dataset_id,
+                DatasetModel.user_id == user_id
+            ).first()
+            return ds is not None
+
     def get_preview(
         self,
         dataset_id: str,
@@ -259,18 +268,24 @@ class IngestionService:
             page_size=page_size,
         )
 
-    def list_datasets(self) -> List[DatasetMetadata]:
+    def list_datasets(self, user_id: Optional[str] = None) -> List[DatasetMetadata]:
         datasets = []
         with get_db_session() as db:
-            db_datasets = db.query(DatasetModel).order_by(DatasetModel.created_at.desc()).all()
+            query = db.query(DatasetModel).order_by(DatasetModel.created_at.desc())
+            if user_id:
+                query = query.filter(DatasetModel.user_id == user_id)
+            db_datasets = query.all()
             for ds in db_datasets:
                 metadata = self._model_to_metadata(ds)
                 datasets.append(metadata)
         return datasets
 
-    def get_dataset(self, dataset_id: str) -> Optional[DatasetMetadata]:
+    def get_dataset(self, dataset_id: str, user_id: Optional[str] = None) -> Optional[DatasetMetadata]:
         with get_db_session() as db:
-            ds = db.query(DatasetModel).filter(DatasetModel.id == dataset_id).first()
+            query = db.query(DatasetModel).filter(DatasetModel.id == dataset_id)
+            if user_id:
+                query = query.filter(DatasetModel.user_id == user_id)
+            ds = query.first()
             if ds:
                 return self._model_to_metadata(ds)
         return None
@@ -293,12 +308,13 @@ class IngestionService:
             missing_values=model.missing_values,
             duplicate_rows=model.duplicate_rows,
             quality_score=model.quality_score,
-            status=DatasetStatus(model.status),
+            status=DatasetStatus(model.status.lower()) if model.status else DatasetStatus.READY,
             created_at=model.created_at,
             updated_at=model.updated_at,
             sheet_name=model.sheet_name,
             encoding=model.encoding,
             delimiter=model.delimiter,
+            user_id=model.user_id,
         )
 
     def save_metadata(self, metadata: DatasetMetadata, file_path: str):
@@ -320,12 +336,17 @@ class IngestionService:
                 encoding=metadata.encoding,
                 delimiter=metadata.delimiter,
                 file_path=file_path,
+                user_id=metadata.user_id,
             )
             db.merge(db_dataset)
             db.commit()
 
-    def delete_dataset(self, dataset_id: str) -> bool:
+    def delete_dataset(self, dataset_id: str, user_id: Optional[str] = None) -> bool:
         deleted = False
+
+        # Verify ownership if user_id provided
+        if user_id and not self.verify_dataset_ownership(dataset_id, user_id):
+            return False
 
         # Delete from R2 if enabled
         if r2_storage_service.is_enabled:
@@ -342,7 +363,10 @@ class IngestionService:
             deleted = True
         
         with get_db_session() as db:
-            db.query(DatasetModel).filter(DatasetModel.id == dataset_id).delete()
+            query = db.query(DatasetModel).filter(DatasetModel.id == dataset_id)
+            if user_id:
+                query = query.filter(DatasetModel.user_id == user_id)
+            query.delete()
             db.commit()
         
         return deleted

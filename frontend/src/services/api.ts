@@ -31,13 +31,21 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   }
 
   const token = localStorage.getItem('access_token')
-  
+
+  const isFormData = fetchOptions.body instanceof FormData
+
+  const headers: Record<string, string> = {
+    ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+    ...fetchOptions.headers,
+  }
+
+  // Only set Content-Type for non-FormData requests (let browser set it for FormData with boundary)
+  if (!isFormData) {
+    headers['Content-Type'] = 'application/json'
+  }
+
   const response = await fetch(url.toString(), {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-      ...fetchOptions.headers,
-    },
+    headers,
     ...fetchOptions,
   })
 
@@ -92,8 +100,25 @@ export const api = {
     delete: (id: string) =>
       request<void>(`/datasets/${id}`, { method: 'DELETE' }),
 
-    download: (id: string) => {
-      window.open(`${API_BASE}/datasets/${id}/download`, '_blank')
+    download: async (id: string, format = 'csv') => {
+      const token = localStorage.getItem('access_token')
+      const response = await fetch(`${API_BASE}/datasets/${id}/download?format=${format}`, {
+        headers: {
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+        },
+      })
+      if (!response.ok) {
+        throw new Error(`Download failed: ${response.status}`)
+      }
+      const blob = await response.blob()
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${id}.${format}`
+      document.body.appendChild(a)
+      a.click()
+      window.URL.revokeObjectURL(url)
+      document.body.removeChild(a)
     },
   },
 
@@ -143,11 +168,18 @@ export const api = {
       }),
 
     stream: (datasetId: string, question: string, history: any[] = [], onChunk: (_chunk: string) => void) => {
+      const token = localStorage.getItem('access_token')
       return fetch(`${API_BASE}/ai/ask/stream`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ dataset_id: datasetId, question, history }),
       }).then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`Stream failed: ${response.status}`)
+        }
         const reader = response.body?.getReader()
         const decoder = new TextDecoder()
         if (!reader) return
@@ -235,8 +267,32 @@ export const api = {
     generate: (reportId: string) =>
       request<any>(`/reports/${reportId}/generate`, { method: 'POST' }),
 
-    download: (reportId: string) => {
-      window.open(`${API_BASE}/reports/${reportId}/download`, '_blank')
+    download: async (reportId: string) => {
+      const token = localStorage.getItem('access_token')
+      const response = await fetch(`${API_BASE}/reports/${reportId}/download`, {
+        headers: {
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+        },
+      })
+      if (!response.ok) {
+        throw new Error(`Download failed: ${response.status}`)
+      }
+      const blob = await response.blob()
+      // Try to get filename from Content-Disposition header
+      const contentDisposition = response.headers.get('Content-Disposition')
+      let filename = `report_${reportId}`
+      if (contentDisposition) {
+        const match = contentDisposition.match(/filename="?([^"]+)"?/)
+        if (match) filename = match[1]
+      }
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      window.URL.revokeObjectURL(url)
+      document.body.removeChild(a)
     },
 
     update: (id: string, data: any) =>

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
 from pydantic import BaseModel
 from typing import Optional
 import structlog
@@ -6,6 +6,8 @@ from starlette.responses import StreamingResponse
 
 from app.schemas.ai import AIRequest, AIResponse
 from app.services.ai.service import ai_analyst_service
+from app.services.ingestion.service import ingestion_service
+from app.api.auth import get_current_active_user, UserResponse
 
 logger = structlog.get_logger()
 
@@ -39,7 +41,10 @@ class SQLExecuteResponse(BaseModel):
 
 
 @router.post("/ask", response_model=AIResponse)
-async def ask_question(request: AIRequest):
+async def ask_question(request: AIRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(request.dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         response = await ai_analyst_service.process_question(request)
         return response
@@ -49,7 +54,10 @@ async def ask_question(request: AIRequest):
 
 
 @router.post("/ask/stream")
-async def ask_question_stream(request: AIRequest):
+async def ask_question_stream(request: AIRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(request.dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     async def generate():
         async for chunk in ai_analyst_service.process_question_stream(request):
             yield chunk
@@ -58,11 +66,13 @@ async def ask_question_stream(request: AIRequest):
 
 
 @router.get("/suggestions")
-async def get_suggestions(dataset_id: str = Query(...)):
+async def get_suggestions(dataset_id: str = Query(...), current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = None
         try:
-            from app.services.ingestion.service import ingestion_service
             df = ingestion_service.load_dataframe(dataset_id)
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Dataset not found")
@@ -104,7 +114,10 @@ async def get_suggestions(dataset_id: str = Query(...)):
 
 
 @router.post("/sql/generate", response_model=SQLResponse)
-async def generate_sql(request: SQLGenerateRequest):
+async def generate_sql(request: SQLGenerateRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(request.dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         result = ai_analyst_service.generate_sql_from_nl(request.question, request.dataset_id)
         return SQLResponse(**result)
@@ -114,7 +127,10 @@ async def generate_sql(request: SQLGenerateRequest):
 
 
 @router.post("/sql/execute", response_model=SQLExecuteResponse)
-async def execute_sql(request: SQLExecuteRequest):
+async def execute_sql(request: SQLExecuteRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(request.dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         result = ai_analyst_service.validate_and_execute_sql(request.dataset_id, request.sql)
         return SQLExecuteResponse(**result)
@@ -124,9 +140,11 @@ async def execute_sql(request: SQLExecuteRequest):
 
 
 @router.post("/sql/validate")
-async def validate_sql(dataset_id: str = Query(...), sql: str = Query(...)):
+async def validate_sql(dataset_id: str = Query(...), sql: str = Query(...), current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
-        from app.services.ingestion.service import ingestion_service
         from app.services.ai.sql_generator import sql_generator
 
         df = ingestion_service.load_dataframe(dataset_id)

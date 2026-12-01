@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends, status, Body
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel, EmailStr
 import structlog
 
@@ -23,6 +23,11 @@ class Token(BaseModel):
 class TokenData(BaseModel):
     user_id: Optional[str] = None
     email: Optional[str] = None
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
 
 
 class UserCreate(BaseModel):
@@ -88,11 +93,11 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> UserResponse:
     user_id: str = payload.get("sub")
     if user_id is None:
         raise credentials_exception
-    
+
     user = auth_service.get_user_by_id(user_id)
     if user is None:
         raise credentials_exception
-    
+
     return UserResponse(
         id=user.id,
         email=user.email,
@@ -135,23 +140,30 @@ async def register(user_data: UserCreate):
 
 
 @router.post("/login", response_model=Token)
-async def login(form_data: OAuth2PasswordRequestForm = Depends()):
-    user = auth_service.authenticate_user(form_data.username, form_data.password)
+async def login(credentials: LoginRequest = Body(...)):
+    user = auth_service.authenticate_user(credentials.username, credentials.password)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account is inactive",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     access_token_expires = timedelta(minutes=30)
     access_token = auth_service.create_access_token(
         data={"sub": user.id, "email": user.email},
         expires_delta=access_token_expires,
     )
-    
+
     auth_service.update_last_login(user.id)
-    
+
     return Token(
         access_token=access_token,
         token_type="bearer",
@@ -174,7 +186,7 @@ async def create_api_key(
         name=key_data.name,
         expires_days=key_data.expires_days,
     )
-    
+
     return APIKeyResponse(
         key=raw_key,
         id=api_key.id,

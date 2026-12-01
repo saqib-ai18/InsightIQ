@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
 from typing import Optional, List
 import structlog
 
@@ -18,6 +18,7 @@ from app.schemas.analytics import (
 )
 from app.services.analytics.service import analytics_service
 from app.services.ingestion.service import ingestion_service
+from app.api.auth import get_current_active_user, UserResponse
 
 logger = structlog.get_logger()
 
@@ -25,7 +26,10 @@ router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
 @router.post("/execute", response_model=AnalyticalOperationResponse)
-async def execute_operation(dataset_id: str, operation: AnalyticalOperation):
+async def execute_operation(dataset_id: str, operation: AnalyticalOperation, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:
@@ -155,7 +159,10 @@ async def execute_operation(dataset_id: str, operation: AnalyticalOperation):
 
 
 @router.post("/query", response_model=SQLQueryResponse)
-async def execute_sql(dataset_id: str, request: SQLQueryRequest):
+async def execute_sql(dataset_id: str, request: SQLQueryRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:
@@ -186,7 +193,10 @@ async def execute_sql(dataset_id: str, request: SQLQueryRequest):
 
 
 @router.post("/correlation")
-async def get_correlation(dataset_id: str, request: CorrelationRequest):
+async def get_correlation(dataset_id: str, request: CorrelationRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:
@@ -201,7 +211,10 @@ async def get_correlation(dataset_id: str, request: CorrelationRequest):
 
 
 @router.post("/trend")
-async def get_trend(dataset_id: str, request: TrendRequest):
+async def get_trend(dataset_id: str, request: TrendRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:
@@ -216,7 +229,10 @@ async def get_trend(dataset_id: str, request: TrendRequest):
 
 
 @router.post("/outliers")
-async def get_outliers(dataset_id: str, request: OutlierRequest):
+async def get_outliers(dataset_id: str, request: OutlierRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:
@@ -232,7 +248,10 @@ async def get_outliers(dataset_id: str, request: OutlierRequest):
 
 
 @router.get("/missing/{dataset_id}", response_model=MissingAnalysisResponse)
-async def get_missing_analysis(dataset_id: str):
+async def get_missing_analysis(dataset_id: str, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:
@@ -246,7 +265,11 @@ async def get_missing_analysis(dataset_id: str):
 async def get_statistical_summary(
     dataset_id: str,
     columns: Optional[List[str]] = Query(None),
+    current_user: UserResponse = Depends(get_current_active_user),
 ):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:
@@ -257,7 +280,10 @@ async def get_statistical_summary(
 
 
 @router.post("/forecast")
-async def get_forecast(dataset_id: str, request: ForecastRequest):
+async def get_forecast(dataset_id: str, request: ForecastRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:
@@ -274,7 +300,10 @@ async def get_forecast(dataset_id: str, request: ForecastRequest):
 
 
 @router.post("/anomaly-detection")
-async def detect_anomalies(dataset_id: str, request: AnomalyDetectionRequest):
+async def detect_anomalies(dataset_id: str, request: AnomalyDetectionRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:
@@ -290,7 +319,10 @@ async def detect_anomalies(dataset_id: str, request: AnomalyDetectionRequest):
 
 
 @router.post("/segmentation")
-async def customer_segmentation(dataset_id: str, request: SegmentationRequest):
+async def customer_segmentation(dataset_id: str, request: SegmentationRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
     except FileNotFoundError:

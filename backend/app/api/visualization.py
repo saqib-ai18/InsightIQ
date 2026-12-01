@@ -1,9 +1,7 @@
-from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi import APIRouter, HTTPException, Query, Body, Depends
 from pydantic import BaseModel
 from typing import List, Optional
 import structlog
-import json
-from datetime import datetime
 from uuid import uuid4
 
 from app.schemas.visualization import (
@@ -16,6 +14,8 @@ from app.schemas.visualization import (
 from app.services.visualization.service import visualization_service
 from app.core.database import get_db_session
 from app.models.database import ChartModel
+from app.services.ingestion.service import ingestion_service
+from app.api.auth import get_current_active_user, UserResponse
 
 logger = structlog.get_logger()
 
@@ -23,7 +23,10 @@ router = APIRouter(prefix="/visualizations", tags=["visualizations"])
 
 
 @router.post("/suggest", response_model=VisualizationSuggestionsResponse)
-async def suggest_charts(dataset_id: str = Query(...)):
+async def suggest_charts(dataset_id: str = Query(...), current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         suggestions = visualization_service.suggest_charts(dataset_id)
         validated_suggestions = [
@@ -41,7 +44,10 @@ async def suggest_charts(dataset_id: str = Query(...)):
 
 
 @router.post("/generate", response_model=ChartConfigResponse)
-async def generate_chart(request: ChartConfigRequest):
+async def generate_chart(request: ChartConfigRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(request.dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         data = visualization_service.generate_chart_data(
             dataset_id=request.dataset_id,
@@ -76,7 +82,10 @@ class ChartDataRequest(BaseModel):
 
 
 @router.post("/data")
-async def get_chart_data(request: ChartDataRequest):
+async def get_chart_data(request: ChartDataRequest, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(request.dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         data = visualization_service.generate_chart_data(
             dataset_id=request.dataset_id,
@@ -102,7 +111,11 @@ async def save_chart(
     title: str = Body(...),
     chart_type: str = Body(...),
     config: dict = Body(...),
+    current_user: UserResponse = Depends(get_current_active_user),
 ):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         chart_id = str(uuid4())
         with get_db_session() as db:
@@ -122,7 +135,10 @@ async def save_chart(
 
 
 @router.get("/list")
-async def list_charts(dataset_id: str = Query(...)):
+async def list_charts(dataset_id: str = Query(...), current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     with get_db_session() as db:
         charts = db.query(ChartModel).filter(ChartModel.dataset_id == dataset_id).order_by(ChartModel.created_at.desc()).all()
         return {"charts": [
@@ -139,10 +155,13 @@ async def list_charts(dataset_id: str = Query(...)):
 
 
 @router.delete("/{chart_id}")
-async def delete_chart(chart_id: str):
+async def delete_chart(chart_id: str, current_user: UserResponse = Depends(get_current_active_user)):
     with get_db_session() as db:
         chart = db.query(ChartModel).filter(ChartModel.id == chart_id).first()
         if not chart:
+            raise HTTPException(status_code=404, detail="Chart not found")
+        # Verify ownership through dataset
+        if not ingestion_service.verify_dataset_ownership(chart.dataset_id, current_user.id):
             raise HTTPException(status_code=404, detail="Chart not found")
         db.delete(chart)
         db.commit()

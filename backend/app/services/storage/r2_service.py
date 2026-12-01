@@ -1,7 +1,6 @@
 import boto3
 from botocore.exceptions import ClientError
-from pathlib import Path
-from typing import Optional, BinaryIO
+from typing import Optional
 import structlog
 from app.core.config import get_settings
 

@@ -31,10 +31,12 @@ class DatasetModel(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     file_path = Column(String(500), nullable=True)
+    user_id = Column(String(36), ForeignKey("users.id"), nullable=True)
 
     charts = relationship("ChartModel", back_populates="dataset", cascade="all, delete-orphan")
     dashboards = relationship("DashboardModel", back_populates="dataset", cascade="all, delete-orphan")
     reports = relationship("ReportModel", back_populates="dataset", cascade="all, delete-orphan")
+    owner = relationship("UserModel", back_populates="datasets")
 
 
 class ChartModel(Base):
@@ -98,6 +100,8 @@ class UserModel(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     last_login = Column(DateTime, nullable=True)
+
+    datasets = relationship("DatasetModel", back_populates="owner")
 
 
 class APIKeyModel(Base):

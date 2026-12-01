@@ -122,7 +122,7 @@ class AuthService:
         with get_db_session() as db:
             api_key = db.query(APIKeyModel).filter(
                 APIKeyModel.key_hash == key_hash,
-                APIKeyModel.is_active == True,
+                APIKeyModel.is_active,
             ).first()
             if api_key and (api_key.expires_at is None or api_key.expires_at > datetime.utcnow()):
                 api_key.last_used = datetime.utcnow()
@@ -132,7 +132,10 @@ class AuthService:
 
     def list_api_keys(self, user_id: str) -> list[APIKeyModel]:
         with get_db_session() as db:
-            return db.query(APIKeyModel).filter(APIKeyModel.user_id == user_id).all()
+            return db.query(APIKeyModel).filter(
+                APIKeyModel.user_id == user_id,
+                APIKeyModel.is_active,
+            ).all()
 
     def revoke_api_key(self, user_id: str, key_id: str) -> bool:
         with get_db_session() as db:

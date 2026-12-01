@@ -57,6 +57,7 @@ class DatasetMetadata(BaseModel):
     sheet_name: Optional[str] = None
     encoding: Optional[str] = None
     delimiter: Optional[str] = None
+    user_id: Optional[str] = None
 
 
 class DatasetCreate(BaseModel):

@@ -94,6 +94,3 @@ class RateLimiter:
         if not state or not state.requests:
             return None
         return min(state.requests) + self.config.window_seconds
-
-
-import time

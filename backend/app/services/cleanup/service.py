@@ -1,11 +1,11 @@
 import time
-import os
 from pathlib import Path
 from typing import Optional
 import structlog
 from app.core.config import get_settings
 from app.core.database import get_db_session
 from app.models.database import DatasetModel
+from app.services.storage.r2_service import r2_storage_service
 
 logger = structlog.get_logger()
 
@@ -18,15 +18,24 @@ class CleanupService:
         self.max_temp_file_age_seconds = 3600  # 1 hour
 
     def cleanup_old_uploads(self) -> int:
-        """Remove uploaded files older than max_file_age_seconds."""
+        """Remove uploaded files older than max_file_age_seconds, but only if no DB record exists."""
         if not self.upload_dir.exists():
             return 0
 
         cleaned = 0
         now = time.time()
 
+        # Get all dataset IDs from database
+        with get_db_session() as db:
+            db_dataset_ids = {ds.id for ds in db.query(DatasetModel.id).all()}
+
         for file_path in self.upload_dir.glob("*"):
             if not file_path.is_file():
+                continue
+
+            # Skip if file is associated with a dataset in DB
+            dataset_id = file_path.stem
+            if dataset_id in db_dataset_ids:
                 continue
 
             try:
@@ -62,7 +71,7 @@ class CleanupService:
         return cleaned
 
     def cleanup_orphaned_datasets(self) -> int:
-        """Remove datasets that have no database record."""
+        """Remove local files that have no database record."""
         cleaned = 0
 
         with get_db_session() as db:
@@ -72,7 +81,6 @@ class CleanupService:
             if not file_path.is_file():
                 continue
 
-            # Extract dataset ID from filename
             dataset_id = file_path.stem
             if dataset_id not in db_dataset_ids:
                 try:
@@ -83,6 +91,41 @@ class CleanupService:
                     logger.error("orphaned_cleanup_failed", file=str(file_path), error=str(e))
 
         logger.info("orphaned_cleanup_complete", cleaned_count=cleaned)
+        return cleaned
+
+    def cleanup_r2_orphans(self) -> int:
+        """Remove R2 objects that have no database record."""
+        if not r2_storage_service.is_enabled:
+            return 0
+
+        cleaned = 0
+        with get_db_session() as db:
+            db_dataset_ids = {ds.id for ds in db.query(DatasetModel.id).all()}
+
+        # List all objects in the datasets/ prefix
+        # Note: This requires boto3 list_objects_v2
+        try:
+            import boto3
+            client = r2_storage_service.client
+            paginator = client.get_paginator('list_objects_v2')
+
+            for page in paginator.paginate(Bucket=r2_storage_service.settings.R2_BUCKET_NAME, Prefix='datasets/'):
+                for obj in page.get('Contents', []):
+                    key = obj['Key']
+                    # Extract dataset_id from key (format: datasets/{id}.{ext})
+                    try:
+                        dataset_id = key.split('/')[1].split('.')[0]
+                    except (IndexError, ValueError):
+                        continue
+
+                    if dataset_id not in db_dataset_ids:
+                        client.delete_object(Bucket=r2_storage_service.settings.R2_BUCKET_NAME, Key=key)
+                        cleaned += 1
+                        logger.info("cleaned_r2_orphan", object_key=key, dataset_id=dataset_id)
+        except Exception as e:
+            logger.error("r2_orphan_cleanup_failed", error=str(e))
+
+        logger.info("r2_orphan_cleanup_complete", cleaned_count=cleaned)
         return cleaned
 
     def get_storage_stats(self) -> dict:
@@ -110,6 +153,7 @@ class CleanupService:
             "old_uploads_cleaned": self.cleanup_old_uploads(),
             "temp_files_cleaned": self.cleanup_temp_files(),
             "orphaned_datasets_cleaned": self.cleanup_orphaned_datasets(),
+            "r2_orphans_cleaned": self.cleanup_r2_orphans(),
             "storage_stats": self.get_storage_stats(),
         }
         logger.info("all_cleanups_complete", **results)

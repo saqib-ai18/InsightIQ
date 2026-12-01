@@ -86,3 +86,7 @@ venv/
 
 # Older duplicate project
 /insightiq/
+
+# Local caches and uploaded files
+.mypy_cache/
+/uploads/

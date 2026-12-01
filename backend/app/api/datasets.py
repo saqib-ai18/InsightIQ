@@ -1,3 +1,4 @@
+from datetime import datetime
 from fastapi import APIRouter, UploadFile, File, HTTPException, Query, Form, Depends
 from fastapi.responses import StreamingResponse
 from typing import Optional
@@ -36,22 +37,28 @@ async def upload_dataset(
         raise HTTPException(status_code=400, detail=error)
 
     try:
-        file_path = ingestion_service.save_upload(file_content, filename)
+        file_path_str = ingestion_service.save_upload(file_content, filename)
         file_type = ingestion_service.detect_file_type(filename)
 
         df = ingestion_service.read_file(
-            file_path, file_type, sheet_name, encoding, delimiter, has_header
+            file_path_str, file_type, sheet_name, encoding, delimiter, has_header
         )
 
-        dataset_id = file_path.stem
+        # Extract dataset_id from file_path_str (works for both R2 object_key and local file path)
+        if file_path_str.startswith("datasets/"):
+            dataset_id = file_path_str.split("/")[1].split(".")[0]
+        else:
+            from pathlib import Path
+            dataset_id = Path(file_path_str).stem
+
         metadata = ingestion_service.create_metadata(
             df, filename, file_type, file_size, dataset_id,
-            sheet_name, encoding, delimiter
+            sheet_name, encoding, delimiter, user_id=current_user.id
         )
 
-        ingestion_service.save_metadata(metadata, str(file_path))
+        ingestion_service.save_metadata(metadata, file_path_str)
 
-        logger.info("dataset_uploaded", dataset_id=dataset_id, rows=len(df), columns=len(df.columns))
+        logger.info("dataset_uploaded", dataset_id=dataset_id, rows=len(df), columns=len(df.columns), user_id=current_user.id)
 
         return UploadResponse(
             dataset_id=dataset_id,
@@ -69,7 +76,7 @@ async def list_datasets(
     page_size: int = Query(20, ge=1, le=100),
     current_user: UserResponse = Depends(get_current_active_user),
 ):
-    datasets = ingestion_service.list_datasets()
+    datasets = ingestion_service.list_datasets(user_id=current_user.id)
     total = len(datasets)
     start = (page - 1) * page_size
     end = start + page_size
@@ -84,11 +91,10 @@ async def list_datasets(
 
 @router.get("/{dataset_id}", response_model=DatasetMetadata)
 async def get_dataset(dataset_id: str, current_user: UserResponse = Depends(get_current_active_user)):
-    datasets = ingestion_service.list_datasets()
-    for ds in datasets:
-        if ds.id == dataset_id:
-            return ds
-    raise HTTPException(status_code=404, detail="Dataset not found")
+    dataset = ingestion_service.get_dataset(dataset_id, user_id=current_user.id)
+    if not dataset:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    return dataset
 
 
 @router.get("/{dataset_id}/preview", response_model=DataPreview)
@@ -98,6 +104,9 @@ async def preview_dataset(
     page_size: int = Query(50, ge=1, le=500),
     current_user: UserResponse = Depends(get_current_active_user),
 ):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         return ingestion_service.get_preview(dataset_id, page, page_size)
     except FileNotFoundError:
@@ -109,6 +118,9 @@ async def preview_dataset(
 
 @router.get("/{dataset_id}/profile")
 async def get_profile(dataset_id: str, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         profile = profiling_service.profile_dataset(dataset_id)
         return profile
@@ -121,19 +133,32 @@ async def get_profile(dataset_id: str, current_user: UserResponse = Depends(get_
 
 @router.patch("/{dataset_id}", response_model=DatasetMetadata)
 async def update_dataset(dataset_id: str, update: DatasetUpdate, current_user: UserResponse = Depends(get_current_active_user)):
-    datasets = ingestion_service.list_datasets()
-    for ds in datasets:
-        if ds.id == dataset_id:
-            if update.name:
-                ds.name = update.name
-                ds.updated_at = ds.updated_at
-            return ds
-    raise HTTPException(status_code=404, detail="Dataset not found")
+    dataset = ingestion_service.get_dataset(dataset_id, user_id=current_user.id)
+    if not dataset:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    if update.name:
+        # Fetch the file_path from the database
+        from app.core.database import get_db_session
+        from app.models.database import DatasetModel
+        with get_db_session() as db:
+            db_dataset = db.query(DatasetModel).filter(
+                DatasetModel.id == dataset_id,
+                DatasetModel.user_id == current_user.id
+            ).first()
+            if not db_dataset:
+                raise HTTPException(status_code=404, detail="Dataset not found")
+            _ = db_dataset.file_path or ""  # Ensure file_path exists
+            db_dataset.name = update.name
+            db_dataset.updated_at = datetime.utcnow()
+            db.commit()
+        dataset.name = update.name
+        dataset.updated_at = datetime.utcnow()
+    return dataset
 
 
 @router.delete("/{dataset_id}")
 async def delete_dataset(dataset_id: str, current_user: UserResponse = Depends(get_current_active_user)):
-    success = ingestion_service.delete_dataset(dataset_id)
+    success = ingestion_service.delete_dataset(dataset_id, user_id=current_user.id)
     if not success:
         raise HTTPException(status_code=404, detail="Dataset not found")
     return {"message": "Dataset deleted successfully"}
@@ -141,6 +166,9 @@ async def delete_dataset(dataset_id: str, current_user: UserResponse = Depends(g
 
 @router.get("/{dataset_id}/columns")
 async def get_columns(dataset_id: str, current_user: UserResponse = Depends(get_current_active_user)):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
         columns = []
@@ -158,9 +186,12 @@ async def get_columns(dataset_id: str, current_user: UserResponse = Depends(get_
 @router.get("/{dataset_id}/download")
 async def download_dataset(
     dataset_id: str,
-    format: str = Query("csv", regex="^(csv|json|parquet)$"),
+    format: str = Query("csv", pattern="^(csv|json|parquet)$"),
     current_user: UserResponse = Depends(get_current_active_user),
 ):
+    # Verify ownership first
+    if not ingestion_service.verify_dataset_ownership(dataset_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         df = ingestion_service.load_dataframe(dataset_id)
         

@@ -1,14 +1,13 @@
 from contextlib import asynccontextmanager
+from typing import Optional
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import structlog
 import time
-import asyncio
 
 from app.core.config import get_settings
 from app.api import api_router
-from app.services.cleanup.service import cleanup_service
 
 
 structlog.configure(
@@ -31,34 +30,10 @@ structlog.configure(
 logger = structlog.get_logger()
 
 
-cleanup_task: Optional[asyncio.Task] = None
-
-
-async def periodic_cleanup():
-    """Run periodic cleanup tasks."""
-    while True:
-        try:
-            await asyncio.sleep(3600)  # Run every hour
-            logger.info("running_periodic_cleanup")
-            cleanup_service.run_all_cleanups()
-        except asyncio.CancelledError:
-            break
-        except Exception as e:
-            logger.error("periodic_cleanup_failed", error=str(e))
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global cleanup_task
     logger.info("application_startup", app_name=get_settings().APP_NAME)
-    cleanup_task = asyncio.create_task(periodic_cleanup())
     yield
-    if cleanup_task:
-        cleanup_task.cancel()
-        try:
-            await cleanup_task
-        except asyncio.CancelledError:
-            pass
     logger.info("application_shutdown")
 
 
@@ -119,9 +94,10 @@ def create_app() -> FastAPI:
     async def readiness_check():
         # Check database connectivity
         try:
+            from sqlalchemy import text
             from app.core.database import get_db_session
             with get_db_session() as db:
-                db.execute("SELECT 1")
+                db.execute(text("SELECT 1"))
             return {"status": "ready", "database": "connected"}
         except Exception as e:
             logger.error("readiness_check_failed", error=str(e))
